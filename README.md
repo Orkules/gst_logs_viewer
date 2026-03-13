@@ -2,6 +2,8 @@
 
 Web UI to view and filter GStreamer debug logs (`gst_debug.log` style). Logs are indexed once on load; filtering and pagination use the in-memory index.
 
+![Log viewer screenshot](assets/screenshot.png)
+
 ## Run
 
 From the project root:
