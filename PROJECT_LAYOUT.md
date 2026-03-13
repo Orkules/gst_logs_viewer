@@ -1,10 +1,18 @@
 # Project layout
 
-**Root:** project folder (e.g. `gst_logs_viewer/`)
+**Root:** project folder (e.g. `gst_logs_viewer/`). See **`README.md`** at root for how to run.
+
+## Root
+
+| What | Path |
+|------|------|
+| Main README | `README.md` |
+| Entry point | `main.py` |
+| Dependencies | `requirements.txt` |
 
 ## Core (log parsing and API — no web)
 
-All log indexing, parsing, and filtering live here. No Flask/HTTP.
+All log indexing, parsing, and filtering. No Flask/HTTP.
 
 | What | Path |
 |------|------|
@@ -14,37 +22,23 @@ All log indexing, parsing, and filtering live here. No Flask/HTTP.
 
 ## Web (UI only)
 
-Flask app: routes call `core` and render templates. No log logic.
+Flask app: routes call `core`, no log logic here.
 
 | What | Path |
 |------|------|
-| App entry, routes | `web/app.py` |
-| Dependencies | `web/requirements.txt` |
-| Main page | `web/templates/index.html` |
-| How to run | `web/README.md` |
+| App and routes | `web/app.py` |
+| Templates | `web/templates/index.html` |
+| Web README | `web/README.md` |
+
+(Optional: `web/requirements.txt` — same as root; use root `requirements.txt` when running via `main.py`.)
 
 ## Other
 
 | What | Path |
 |------|------|
-| **Entry point** | `main.py` (run from project root) |
-| **Dependencies** | `requirements.txt` (root; for venv) |
-| Log files folder | `gst_log_files/` |
-| Docs / instructions | `AGENT_INSTRUCTIONS.md`, `INSTALLATION_LOG.md`, `CAPABILITIES_SPEC.md` |
+| Log files | `gst_log_files/` |
+| Docs | `AGENT_INSTRUCTIONS.md`, `INSTALLATION_LOG.md`, `CAPABILITIES_SPEC.md` |
 
 ## Run
 
-From project root (with venv activated):
-
-```bash
-# If you use a venv (e.g. nenv): activate it first
-# Windows:  nenv\Scripts\activate
-# Linux/macOS:  source nenv/bin/activate
-
-pip install -r requirements.txt
-python main.py
-```
-
-Then open http://127.0.0.1:5000/
-
-Alternative (without main.py): `python web/app.py` from root, or `cd web && pip install -r requirements.txt && python app.py` (requires `web/requirements.txt` or install from root first).
+From project root: **`pip install -r requirements.txt`** then **`python main.py`**. Open http://127.0.0.1:5000/

@@ -1,31 +1,7 @@
-# Virtual environment
 nenv/
-venv/
-.venv/
-env/
-
-# Python
+gst_log_files/
 __pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-*.egg-info/
-.eggs/
-dist/
-build/
-
-# IDE / OS
-.idea/
-.vscode/
-*.swp
-.DS_Store
-Thumbs.db
-
-# Optional: uncomment to ignore log files (they can be large)
-# gst_log_files/
-
-# Environment / secrets
-.env
-.env.local
-*.log
+*.pyc
+.venv/
+venv/
+env/
