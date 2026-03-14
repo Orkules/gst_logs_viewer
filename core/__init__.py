@@ -9,6 +9,8 @@ from core.service import (
     get_log,
     get_lines,
     set_base_time,
+    get_queue_graph_data,
+    get_queue_objects,
 )
 
 __all__ = [
@@ -22,4 +24,6 @@ __all__ = [
     "get_log",
     "get_lines",
     "set_base_time",
+    "get_queue_graph_data",
+    "get_queue_objects",
 ]

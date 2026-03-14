@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Queue graphs – GStreamer log viewer</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: #f5f5f5; }
+    .nav-btns { display: flex; gap: 0; margin-bottom: 12px; }
+    .nav-btns a, .nav-btns button { padding: 6px 14px; border: 1px solid #ccc; border-radius: 0; font-size: 13px; cursor: pointer; background: #fff; color: #555; text-decoration: none; font-family: inherit; }
+    .nav-btns a:first-child, .nav-btns button:first-child { border-radius: 4px 0 0 4px; }
+    .nav-btns a:last-child, .nav-btns button:last-child { border-radius: 0 4px 4px 0; border-left: none; }
+    .nav-btns a:hover, .nav-btns button:hover { background: #f0f0f0; }
+    .nav-btns .active { background: #1a73e8; color: #fff; border-color: #1a73e8; cursor: default; pointer-events: none; }
+    .no-path-msg { background: #fff; padding: 16px; border-radius: 6px; margin-bottom: 12px; color: #666; }
+    .no-path-msg a { color: #1a73e8; }
+    .toolbar { background: #fff; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.08); display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+    .toolbar label { font-size: 13px; color: #555; }
+    .toolbar .fixed-filters { font-weight: 600; color: #333; }
+    .toolbar select, .toolbar input { padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; }
+    .toolbar .object-wrap { display: flex; align-items: center; gap: 4px; }
+    .toolbar .object-wrap select { min-width: 180px; }
+    .toolbar .time-wrap { display: flex; align-items: center; gap: 4px; }
+    .toolbar .time-wrap input { width: 140px; }
+    .error { color: #c5221f; font-size: 13px; }
+    .chart-container { position: relative; height: 320px; width: 100%; background: #fff; border-radius: 6px; margin-bottom: 16px; padding: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+    .chart-title { font-weight: 600; margin-bottom: 8px; font-size: 14px; }
+    .zoom-control { margin-top: 8px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .zoom-control label { font-size: 12px; color: #666; }
+    .zoom-control input[type="range"] { width: 120px; }
+    .zoom-hint { font-size: 12px; color: #666; }
+  </style>
+</head>
+<body>
+  <div class="nav-btns">
+    <a href="/">Analyze Logs</a>
+    <button type="button" class="active">Queue Graphs</button>
+  </div>
+
+  <div id="no-path-msg" class="no-path-msg" style="display: none;">
+    <span id="no-path-text">Load a log file from <a href="/">Analyze Logs</a> first, then click Queue Graphs.</span>
+  </div>
+  <div id="graph-loading" class="no-path-msg" style="display: none;">Loading…</div>
+
+  <div id="graph-toolbar" class="toolbar" style="display: none;">
+    <span class="fixed-filters">level: LOG</span>
+    <span class="fixed-filters">category: queue</span>
+    <label>Object <span style="color:#c5221f">*</span>:</label>
+    <div class="object-wrap">
+      <select id="graph-object" disabled>
+        <option value="">-- Select object --</option>
+      </select>
+    </div>
+    <label>Start time (optional):</label>
+    <div class="time-wrap">
+      <input type="text" id="start-time" placeholder="0:00:00.000000000">
+    </div>
+    <label>End time (optional):</label>
+    <div class="time-wrap">
+      <input type="text" id="end-time" placeholder="0:00:00.000000000">
+    </div>
+    <button type="button" id="btn-apply">Update graphs</button>
+    <span class="error" id="graph-error"></span>
+  </div>
+
+  <div id="charts-wrap" style="display: none;">
+  <div class="chart-container">
+    <div class="chart-title">1. Media flow (incoming vs outgoing)</div>
+    <canvas id="chart-flow"></canvas>
+    <div class="zoom-control">
+      <label>X zoom:</label>
+      <input type="range" id="zoom-flow" min="1" max="100" value="100" step="1">
+      <span class="zoom-hint">Drag chart to pan when zoomed</span>
+    </div>
+  </div>
+
+  <div class="chart-container">
+    <div class="chart-title">2. Queue delay (ms)</div>
+    <canvas id="chart-delay"></canvas>
+    <div class="zoom-control">
+      <label>X zoom:</label>
+      <input type="range" id="zoom-delay" min="1" max="100" value="100" step="1">
+      <span class="zoom-hint">Drag chart to pan when zoomed</span>
+    </div>
+  </div>
+  </div>
+
+  <script>
+    const noPathMsg = document.getElementById('no-path-msg');
+    const graphToolbar = document.getElementById('graph-toolbar');
+    const chartsWrap = document.getElementById('charts-wrap');
+    const graphObject = document.getElementById('graph-object');
+    const startTime = document.getElementById('start-time');
+    const endTime = document.getElementById('end-time');
+    const btnApply = document.getElementById('btn-apply');
+    const graphError = document.getElementById('graph-error');
+    const zoomFlow = document.getElementById('zoom-flow');
+    const zoomDelay = document.getElementById('zoom-delay');
+
+    let currentPath = '';
+    let flowChart = null;
+    let delayChart = null;
+    let lastPoints = [];
+
+    function setError(msg) {
+      graphError.textContent = msg || '';
+    }
+
+    function escapeHtml(s) {
+      if (s == null) return '';
+      const div = document.createElement('div');
+      div.textContent = s;
+      return div.innerHTML;
+    }
+
+    const noPathText = document.getElementById('no-path-text');
+    const graphLoading = document.getElementById('graph-loading');
+
+    function showError(msg) {
+      noPathMsg.style.display = 'block';
+      graphToolbar.style.display = 'none';
+      chartsWrap.style.display = 'none';
+      graphLoading.style.display = 'none';
+      noPathText.innerHTML = msg || 'Load a log file from <a href="/">Analyze Logs</a> first, then click Queue Graphs.';
+    }
+
+    function initFromPath(path) {
+      if (!path || !path.trim()) {
+        noPathText.innerHTML = 'Load a log file from <a href="/">Analyze Logs</a> first, then click Queue Graphs.';
+        noPathMsg.style.display = 'block';
+        graphToolbar.style.display = 'none';
+        chartsWrap.style.display = 'none';
+        graphLoading.style.display = 'none';
+        return;
+      }
+      currentPath = path.trim();
+      noPathMsg.style.display = 'none';
+      graphToolbar.style.display = 'none';
+      chartsWrap.style.display = 'none';
+      graphLoading.style.display = 'block';
+      setError('');
+      fetch('/api/load', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'path=' + encodeURIComponent(currentPath)
+      })
+        .then(r => r.json())
+        .then(data => {
+          if (!data.ok) { showError('Error: ' + (data.error || 'Load failed')); return; }
+          return fetch('/api/queue_objects?path=' + encodeURIComponent(currentPath));
+        })
+        .then(r => r ? r.json() : null)
+        .then(data => {
+          graphLoading.style.display = 'none';
+          if (!data || !data.ok) {
+            showError('Error: ' + (data && data.error || 'Failed to get queue objects'));
+            return;
+          }
+          noPathMsg.style.display = 'none';
+          graphToolbar.style.display = 'flex';
+          chartsWrap.style.display = 'block';
+          graphObject.disabled = false;
+          graphObject.innerHTML = '<option value="">-- Select object --</option>' +
+            (data.objects || []).map(o => '<option value="' + escapeHtml(o) + '">' + escapeHtml(o) + '</option>').join('');
+          setError('');
+        })
+        .catch(e => {
+          graphLoading.style.display = 'none';
+          showError('Error: ' + (e.message || 'Network or script error'));
+        });
+    }
+
+    function fetchGraphData() {
+      if (!currentPath) { setError('Load a log file first.'); return; }
+      const obj = graphObject.value;
+      if (!obj) { setError('Object is required.'); return; }
+      setError('');
+      const params = new URLSearchParams({ path: currentPath, object: obj });
+      if (startTime.value.trim()) params.set('start_time', startTime.value.trim());
+      if (endTime.value.trim()) params.set('end_time', endTime.value.trim());
+      fetch('/api/queue_graph_data?' + params)
+        .then(r => r.json())
+        .then(data => {
+          if (!data.ok) { setError(data.error || 'No data'); return; }
+          lastPoints = data.points || [];
+          updateCharts(lastPoints);
+          setError('');
+        })
+        .catch(e => setError(e.message));
+    }
+
+    function updateCharts(points) {
+      if (!points.length) return;
+      const sys = points.map(p => p.system_time_sec);
+      const sink = points.map(p => p.sink_time_sec);
+      const src = points.map(p => p.src_time_sec);
+      const delay = points.map(p => p.queue_delay_ms);
+      const minX = Math.min(...sys);
+      const maxX = Math.max(...sys);
+
+      const commonOptions = {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { intersect: false, mode: 'index' },
+        plugins: {
+          tooltip: {
+            callbacks: {
+              label: function(ctx) {
+                const p = points[ctx.dataIndex];
+                if (!p) return ctx.dataset.label + ': ' + ctx.parsed.y;
+                if (ctx.datasetIndex === 0 && ctx.chart.id === 'flow')
+                  return 'Sink (incoming): ' + p.sink_time_sec.toFixed(6) + ' s';
+                if (ctx.datasetIndex === 1 && ctx.chart.id === 'flow')
+                  return 'Src (outgoing): ' + p.src_time_sec.toFixed(6) + ' s';
+                if (ctx.chart.id === 'delay')
+                  return 'Delay: ' + p.queue_delay_ms.toFixed(3) + ' ms (System: ' + p.system_time_sec.toFixed(6) + ' s)';
+                return ctx.dataset.label + ': ' + ctx.parsed.y;
+              }
+            }
+          },
+          zoom: {
+            zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x' },
+            pan: { enabled: true, mode: 'x' },
+            limits: { x: { min: minX, max: maxX } }
+          }
+        },
+        scales: {
+          x: { type: 'linear', min: minX, max: maxX, title: { display: true, text: 'System time (s)' } },
+          y: { type: 'linear', title: { display: true } }
+        }
+      };
+
+      if (flowChart) flowChart.destroy();
+      flowChart = new Chart(document.getElementById('chart-flow'), {
+        type: 'line',
+        data: {
+          labels: sys,
+          datasets: [
+            { label: 'Sink (incoming)', data: sys.map((x, i) => ({ x, y: sink[i] })), borderColor: '#1a73e8', backgroundColor: 'transparent', tension: 0, pointRadius: 0 },
+            { label: 'Src (outgoing)', data: sys.map((x, i) => ({ x, y: src[i] })), borderColor: '#137333', backgroundColor: 'transparent', tension: 0, pointRadius: 0 }
+          ]
+        },
+        options: {
+          ...commonOptions,
+          scales: {
+            ...commonOptions.scales,
+            y: { ...commonOptions.scales.y, title: { display: true, text: 'Time (s)' } }
+          }
+        }
+      });
+      flowChart.id = 'flow';
+
+      if (delayChart) delayChart.destroy();
+      delayChart = new Chart(document.getElementById('chart-delay'), {
+        type: 'line',
+        data: {
+          labels: sys,
+          datasets: [
+            { label: 'Queue delay (ms)', data: sys.map((x, i) => ({ x, y: delay[i] })), borderColor: '#ea8600', backgroundColor: 'transparent', tension: 0, pointRadius: 0 }
+          ]
+        },
+        options: {
+          ...commonOptions,
+          scales: {
+            ...commonOptions.scales,
+            y: { ...commonOptions.scales.y, title: { display: true, text: 'Delay (ms)' } }
+          }
+        }
+      });
+      delayChart.id = 'delay';
+    }
+
+    function applyZoom(chart, percent) {
+      if (!chart || !lastPoints.length) return;
+      const sys = lastPoints.map(p => p.system_time_sec);
+      const minX = Math.min(...sys);
+      const maxX = Math.max(...sys);
+      const span = maxX - minX || 1;
+      const visible = span * (percent / 100);
+      const mid = (minX + maxX) / 2;
+      chart.options.scales.x.min = mid - visible / 2;
+      chart.options.scales.x.max = mid + visible / 2;
+      chart.update('none');
+    }
+
+    zoomFlow.addEventListener('input', () => applyZoom(flowChart, parseInt(zoomFlow.value, 10)));
+    zoomDelay.addEventListener('input', () => applyZoom(delayChart, parseInt(zoomDelay.value, 10)));
+
+    btnApply.addEventListener('click', fetchGraphData);
+    graphObject.addEventListener('change', () => { if (graphObject.value) fetchGraphData(); });
+
+    (function() {
+      const params = new URLSearchParams(window.location.search);
+      const path = params.get('path') || '';
+      initFromPath(path);
+    })();
+  </script>
+</body>
+</html>

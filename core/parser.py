@@ -348,6 +348,16 @@ class LogFile:
             indices.append(i)
         return indices
 
+    def get_unique_objects_for_filters(self, level=None, category=None, thread=None, function=None, filename=None):
+        """Return sorted list of object names that appear in at least one line matching the given filters (uses index only)."""
+        indices = self.get_filtered_indices(level=level, category=category, thread=thread, object_name=None, function=function, filename=filename)
+        obj_names = set()
+        for i in indices:
+            name = self._object_names_list[self._object_ids[i]]
+            if name:
+                obj_names.add(name)
+        return sorted(obj_names)
+
     def get_line(self, index):
         self._fileobj.seek(self.offsets[index])
         raw = self._fileobj.readline()

@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GStreamer debug log viewer</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
   <style>
     * { box-sizing: border-box; }
     body { font-family: system-ui, sans-serif; margin: 0; padding: 8px; background: #f5f5f5; }
@@ -18,7 +21,13 @@
     .toolbar button:hover { background: #1557b0; }
     .toolbar button.secondary { background: #5f6368; }
     .toolbar button.secondary:hover { background: #3c4043; }
-    .load-section { flex: 1 1 100%; border-bottom: 1px solid #eee; padding-bottom: 8px; margin-bottom: 4px; }
+    .load-section { flex: 1 1 100%; border-bottom: 1px solid #eee; padding-bottom: 8px; margin-bottom: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .nav-btns { display: flex; gap: 0; }
+    .nav-btns button { padding: 6px 14px; border: 1px solid #ccc; border-radius: 0; font-size: 13px; cursor: pointer; background: #fff; color: #555; }
+    .nav-btns button:first-child { border-radius: 4px 0 0 4px; }
+    .nav-btns button:last-child { border-radius: 0 4px 4px 0; border-left: none; }
+    .nav-btns button:hover { background: #f0f0f0; }
+    .nav-btns button.active { background: #1a73e8; color: #fff; border-color: #1a73e8; cursor: default; }
     .load-section input[type="text"] { width: 400px; max-width: 100%; }
     .table-wrap { background: #fff; border-radius: 6px; box-shadow: 0 1px 2px rgba(0,0,0,.08); overflow: auto; max-height: calc(100vh - 180px); }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -46,6 +55,18 @@
     .level-DEBUG { color: #1967d2; }
     .level-LOG { color: #9334e6; }
     .level-TRACE { color: #5f6368; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .graph-toolbar .fixed-filters { font-weight: 600; color: #333; }
+    .graph-toolbar .object-wrap select { min-width: 180px; }
+    .graph-toolbar .time-wrap input { width: 140px; }
+    .chart-container { position: relative; height: 320px; width: 100%; background: #fff; border-radius: 6px; margin-bottom: 16px; padding: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+    .chart-title { font-weight: 600; margin-bottom: 8px; font-size: 14px; }
+    .zoom-control { margin-top: 8px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .zoom-control label { font-size: 12px; color: #666; }
+    .zoom-control input[type="range"] { width: 120px; }
+    .zoom-hint { font-size: 12px; color: #666; }
+    .graph-no-path { background: #fff; padding: 16px; border-radius: 6px; margin-bottom: 12px; color: #666; }
   </style>
 </head>
 <body>
@@ -56,9 +77,16 @@
         <option value="">-- Select file --</option>
       </select>
       <button type="button" id="btn-load">Load</button>
+      <div class="nav-btns">
+        <button type="button" id="btn-tab-analyze" class="active">Analyze Logs</button>
+        <button type="button" id="btn-tab-graphs">Queue Graphs</button>
+      </div>
       <span class="status" id="load-status"></span>
     </div>
-    <div id="filters" style="display: none;">
+  </div>
+
+  <div id="panel-analyze" class="tab-panel active">
+    <div id="filters" class="toolbar" style="display: none;">
       <label>Level</label>
       <select id="filter-level"><option value="">All</option></select>
       <label>Category</label>
@@ -74,8 +102,6 @@
       <button type="button" id="btn-search">Search</button>
       <button type="button" id="btn-reset" class="secondary">Reset filters</button>
     </div>
-  </div>
-
   <div class="table-wrap">
     <table>
       <thead>
@@ -88,6 +114,43 @@
   </div>
 
   <div class="scroll-status" id="scroll-status"></div>
+  </div>
+
+  <div id="panel-graphs" class="tab-panel">
+    <div id="graph-no-path" class="graph-no-path" style="display: none;">Load a log file in the Analyze Logs tab first, then switch here.</div>
+    <div id="graph-toolbar" class="toolbar graph-toolbar" style="display: none;">
+      <span class="fixed-filters">level: LOG</span>
+      <span class="fixed-filters">category: queue</span>
+      <label>Object <span style="color:#c5221f">*</span>:</label>
+      <div class="object-wrap">
+        <select id="graph-object"><option value="">-- Select object --</option></select>
+      </div>
+      <label>Start time (optional):</label>
+      <div class="time-wrap"><input type="text" id="graph-start-time" placeholder="e.g. 9 or 10.3 (seconds)" title="Seconds, e.g. 9 or 10.3 or 75.06"></div>
+      <label>End time (optional):</label>
+      <div class="time-wrap"><input type="text" id="graph-end-time" placeholder="e.g. 11 or 75.06 (seconds)" title="Seconds, e.g. 11 or 75.06"></div>
+      <button type="button" id="btn-graph-apply">Update graphs</button>
+      <span class="error" id="graph-error"></span>
+    </div>
+    <div id="charts-wrap" style="display: none;">
+      <div class="chart-container">
+        <div class="chart-title">1. Media flow (incoming vs outgoing)</div>
+        <canvas id="chart-flow"></canvas>
+        <div class="zoom-control">
+          <label>X zoom:</label><input type="range" id="zoom-flow" min="1" max="100" value="100" step="1">
+          <span class="zoom-hint">Drag chart to pan when zoomed</span>
+        </div>
+      </div>
+      <div class="chart-container">
+        <div class="chart-title">2. Queue delay (ms)</div>
+        <canvas id="chart-delay"></canvas>
+        <div class="zoom-control">
+          <label>X zoom:</label><input type="range" id="zoom-delay" min="1" max="100" value="100" step="1">
+          <span class="zoom-hint">Drag chart to pan when zoomed</span>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script>
     const logFilesSelect = document.getElementById('log-files');
@@ -124,13 +187,133 @@
         .then(data => {
           if (!data.ok) return;
           logFilesSelect.innerHTML = '<option value="">-- Select file --</option>';
-          (data.files || []).forEach(f => {
+          const files = data.files || [];
+          files.forEach(f => {
             const opt = document.createElement('option');
             opt.value = f.path || f;
             opt.textContent = f.name || f;
             logFilesSelect.appendChild(opt);
           });
+          var savedPath = '';
+          try { savedPath = sessionStorage.getItem('gst_log_viewer_path') || ''; } catch (e) {}
+          if (savedPath && Array.prototype.some.call(logFilesSelect.options, function(o) { return o.value === savedPath; })) {
+            logFilesSelect.value = savedPath;
+            loadLog();
+          }
         });
+    }
+
+    function showTab(name) {
+      var isAnalyze = (name === 'analyze');
+      document.getElementById('panel-analyze').classList.toggle('active', isAnalyze);
+      document.getElementById('panel-graphs').classList.toggle('active', !isAnalyze);
+      document.getElementById('btn-tab-analyze').classList.toggle('active', isAnalyze);
+      document.getElementById('btn-tab-graphs').classList.toggle('active', !isAnalyze);
+      if (!isAnalyze) initGraphsTab();
+    }
+
+    function initGraphsTab() {
+      var noPathEl = document.getElementById('graph-no-path');
+      var toolbarEl = document.getElementById('graph-toolbar');
+      var chartsEl = document.getElementById('charts-wrap');
+      if (!currentPath) {
+        noPathEl.style.display = 'block';
+        toolbarEl.style.display = 'none';
+        chartsEl.style.display = 'none';
+        return;
+      }
+      noPathEl.style.display = 'none';
+      document.getElementById('graph-error').textContent = '';
+      fetch('/api/queue_objects?path=' + encodeURIComponent(currentPath))
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          if (!data.ok) { document.getElementById('graph-error').textContent = data.error || 'Failed'; return; }
+          toolbarEl.style.display = 'flex';
+          chartsEl.style.display = 'block';
+          var sel = document.getElementById('graph-object');
+          sel.disabled = false;
+          sel.innerHTML = '<option value="">-- Select object --</option>' + (data.objects || []).map(function(o) {
+            return '<option value="' + escapeHtml(o) + '">' + escapeHtml(o) + '</option>';
+          }).join('');
+        })
+        .catch(function(e) { document.getElementById('graph-error').textContent = e.message; });
+    }
+
+    var flowChart = null, delayChart = null, lastPoints = [];
+
+    function fetchGraphData() {
+      if (!currentPath) return;
+      var obj = document.getElementById('graph-object').value;
+      if (!obj) { document.getElementById('graph-error').textContent = 'Object is required.'; return; }
+      document.getElementById('graph-error').textContent = '';
+      var params = 'path=' + encodeURIComponent(currentPath) + '&object=' + encodeURIComponent(obj);
+      var st = document.getElementById('graph-start-time').value.trim();
+      var et = document.getElementById('graph-end-time').value.trim();
+      if (st) params += '&start_time=' + encodeURIComponent(st);
+      if (et) params += '&end_time=' + encodeURIComponent(et);
+      fetch('/api/queue_graph_data?' + params)
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          if (!data.ok) { document.getElementById('graph-error').textContent = data.error || 'No data'; return; }
+          lastPoints = data.points || [];
+          updateCharts(lastPoints);
+        })
+        .catch(function(e) { document.getElementById('graph-error').textContent = e.message; });
+    }
+
+    function updateCharts(points) {
+      if (!points.length) return;
+      var sys = points.map(function(p) { return p.system_time_sec; });
+      var sink = points.map(function(p) { return p.sink_time_sec; });
+      var src = points.map(function(p) { return p.src_time_sec; });
+      var delay = points.map(function(p) { return p.queue_delay_ms; });
+      var minX = Math.min.apply(null, sys), maxX = Math.max.apply(null, sys);
+      var commonOptions = {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { intersect: false, mode: 'index' },
+        plugins: {
+          tooltip: { callbacks: { label: function(ctx) {
+            var p = points[ctx.dataIndex];
+            if (!p) return ctx.dataset.label + ': ' + ctx.parsed.y;
+            if (ctx.datasetIndex === 0 && ctx.chart.id === 'flow') return 'Sink: ' + p.sink_time_sec.toFixed(6) + ' s';
+            if (ctx.datasetIndex === 1 && ctx.chart.id === 'flow') return 'Src: ' + p.src_time_sec.toFixed(6) + ' s';
+            if (ctx.chart.id === 'delay') return 'Delay: ' + p.queue_delay_ms.toFixed(3) + ' ms';
+            return ctx.dataset.label + ': ' + ctx.parsed.y;
+          } } },
+          zoom: { zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x' }, pan: { enabled: true, mode: 'x' }, limits: { x: { min: minX, max: maxX } } }
+        },
+        scales: { x: { type: 'linear', min: minX, max: maxX, title: { display: true, text: 'System time (s)' } }, y: { type: 'linear', title: { display: true } } }
+      };
+      if (flowChart) flowChart.destroy();
+      flowChart = new Chart(document.getElementById('chart-flow'), {
+        type: 'line',
+        data: { labels: sys, datasets: [
+          { label: 'Sink (incoming)', data: sys.map(function(x, i) { return { x: x, y: sink[i] }; }), borderColor: '#1a73e8', backgroundColor: 'transparent', tension: 0, pointRadius: 0 },
+          { label: 'Src (outgoing)', data: sys.map(function(x, i) { return { x: x, y: src[i] }; }), borderColor: '#137333', backgroundColor: 'transparent', tension: 0, pointRadius: 0 }
+        ] },
+        options: { ...commonOptions, scales: { ...commonOptions.scales, y: { ...commonOptions.scales.y, title: { display: true, text: 'Time (s)' } } } }
+      });
+      flowChart.id = 'flow';
+      if (delayChart) delayChart.destroy();
+      delayChart = new Chart(document.getElementById('chart-delay'), {
+        type: 'line',
+        data: { labels: sys, datasets: [
+          { label: 'Queue delay (ms)', data: sys.map(function(x, i) { return { x: x, y: delay[i] }; }), borderColor: '#ea8600', backgroundColor: 'transparent', tension: 0, pointRadius: 0 }
+        ] },
+        options: { ...commonOptions, scales: { ...commonOptions.scales, y: { ...commonOptions.scales.y, title: { display: true, text: 'Delay (ms)' } } } }
+      });
+      delayChart.id = 'delay';
+    }
+
+    function applyZoom(chart, percent) {
+      if (!chart || !lastPoints.length) return;
+      var sys = lastPoints.map(function(p) { return p.system_time_sec; });
+      var minX = Math.min.apply(null, sys), maxX = Math.max.apply(null, sys);
+      var span = maxX - minX || 1, visible = span * (percent / 100), mid = (minX + maxX) / 2;
+      chart.options.scales.x.min = mid - visible / 2;
+      chart.options.scales.x.max = mid + visible / 2;
+      chart.update('none');
     }
 
     function loadLog() {
@@ -148,6 +331,7 @@
           btnLoad.disabled = false;
           if (!data.ok) { setStatus('Error: ' + (data.error || 'unknown'), true); return; }
           currentPath = data.path;
+          try { sessionStorage.setItem('gst_log_viewer_path', data.path); } catch (e) {}
           totalLines = data.total;
           currentPage = 1;
           setStatus('Loaded ' + data.total.toLocaleString() + ' lines.');
@@ -256,7 +440,17 @@
     });
 
     loadLogFilesList();
+    (function() {
+      var m = /[?&]tab=(\w+)/.exec(window.location.search);
+      if (m && (m[1] === 'analyze' || m[1] === 'graphs')) showTab(m[1]);
+    })();
     btnLoad.addEventListener('click', loadLog);
+    document.getElementById('btn-tab-analyze').addEventListener('click', function() { showTab('analyze'); });
+    document.getElementById('btn-tab-graphs').addEventListener('click', function() { showTab('graphs'); });
+    document.getElementById('btn-graph-apply').addEventListener('click', fetchGraphData);
+    document.getElementById('graph-object').addEventListener('change', function() { if (this.value) fetchGraphData(); });
+    document.getElementById('zoom-flow').addEventListener('input', function() { applyZoom(flowChart, parseInt(this.value, 10)); });
+    document.getElementById('zoom-delay').addEventListener('input', function() { applyZoom(delayChart, parseInt(this.value, 10)); });
     filterLevel.addEventListener('change', () => fetchPage(true));
     filterCategory.addEventListener('change', () => fetchPage(true));
     btnSearch.addEventListener('click', () => fetchPage(true));

@@ -19,6 +19,8 @@ from core import (
     get_log,
     get_lines,
     set_base_time,
+    get_queue_graph_data,
+    get_queue_objects,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -105,6 +107,42 @@ def api_set_base_time():
     result = set_base_time(path, PROJECT_ROOT, LOG_FILES_DIR, line_index)
     if not result.get("ok"):
         return jsonify({"ok": False}), 400
+    return jsonify(result)
+
+
+@app.route("/graphs")
+def graphs_page():
+    return render_template("graphs.html")
+
+
+@app.route("/api/queue_objects")
+def api_queue_objects():
+    """Return objects that appear in lines with level=LOG, category=queue (for graphs page dropdown)."""
+    path = _norm(request.args.get("path", "").strip())
+    if not path or not get_log(path, PROJECT_ROOT, LOG_FILES_DIR):
+        return jsonify({"ok": False, "error": "Log not loaded"}), 400
+    result = get_queue_objects(path, PROJECT_ROOT, LOG_FILES_DIR)
+    if not result.get("ok"):
+        return jsonify(result), 400
+    return jsonify(result)
+
+
+@app.route("/api/queue_graph_data")
+def api_queue_graph_data():
+    path = _norm(request.args.get("path", "").strip())
+    if not path or not get_log(path, PROJECT_ROOT, LOG_FILES_DIR):
+        return jsonify({"ok": False, "error": "Log not loaded"}), 400
+    object_name = request.args.get("object", "").strip() or None
+    start_time_str = request.args.get("start_time", "").strip() or None
+    end_time_str = request.args.get("end_time", "").strip() or None
+    result = get_queue_graph_data(
+        path, PROJECT_ROOT, LOG_FILES_DIR,
+        object_name=object_name,
+        start_time_str=start_time_str,
+        end_time_str=end_time_str,
+    )
+    if not result.get("ok"):
+        return jsonify(result), 400
     return jsonify(result)
 
 
